@@ -10,16 +10,19 @@ PicoMQTT::Client mqtt(BROKER_ADDRESS, BROKER_PORT);
 // uint32_t deviceIdentifier = 0;
 // uint32_t deviceTypeId = 1;
 uint32_t devicePin = 0;
+uint32_t devicePinState = 0;
 uint8_t mac[6];
 
 
 //TIMER
 uint32_t eventStartTime = 0;
 uint32_t duration = 0;
+uint32_t durationLeft = 0;
 bool isRunning = false;
 
-static char topicChangePinState[64];
+static char topicChangeDevicePin[64];
 static char topicEnableDevice[64];
+static char topicDisableDevice[64];
 // static char topicChangeDeviceTypeId[64];
 // static char topicChangeDeviceIdentifier[64];
 
@@ -54,9 +57,9 @@ void stopTimer()
 {
     isRunning = false;
     duration = 0;
+    durationLeft = 0;
     changePinState(0, devicePin);
     Serial.println("stopped timer");
-
 }
 
 void report(const char topic[], const JsonDocument doc)
@@ -115,12 +118,23 @@ void setup() {
 
     //SETUP TOPICS FOR MQTT
     WiFi.macAddress(mac);
-                   // devices/{mac-address}/changePinState
-    snprintf(topicChangePinState, sizeof(topicChangePinState), "devices/%02X:%02X:%02X:%02X:%02X:%02X/changePinState",
+                   // devices/{mac-address}/changeDevicePin
+    snprintf(topicChangeDevicePin, sizeof(topicChangeDevicePin), "devices/%02X:%02X:%02X:%02X:%02X:%02X/changeDevicePin",
         mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
-    mqtt.subscribe(topicChangePinState, [](const char * topic, const char * payload){
-        // payload -> {"devicePin": int, "pinState": int} 
+    mqtt.subscribe(topicChangeDevicePin, [](const char * topic, const char * payload){
+        // payload -> {"devicePin": int} 
+        JsonDocument doc;
+        DeserializationError error = deserializeJson(doc, payload);
         Serial.printf("Received message in topic '%s': %s\n", topic, payload);
+
+        if (error) {
+            Serial.println("ERROR during deserialization");
+            Serial.println(error.c_str());
+            return;
+        } 
+
+        uint32_t tempDevicePin = getUint32FromJson(doc["devicePin"]);
+        devicePin = tempDevicePin;
     });
 
 
@@ -144,18 +158,27 @@ void setup() {
         tempDuration = getUint32FromJson(doc["duration"]);
 
 
-        if (tempDuration > 5000) // no shorter than 5s will be allowed
+        if (tempDuration >= 1000) // no shorter than 1s will be allowed
         {
             startTimer(tempDuration);
         }
 
-        if (tempDuration == 0)
+        if (tempDuration == 0) // stops timer if is time is set to 0 / another way to stop the timer 
         {
             stopTimer();
         }
     });
 
+    snprintf(topicDisableDevice, sizeof(topicDisableDevice), "devices/%02X:%02X:%02X:%02X:%02X:%02X/disableDevice",
+        mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+    mqtt.subscribe(topicDisableDevice, [](const char * topic, const char * payload){
+        // payload -> {"duration": uint32_t}
 
+        Serial.printf("Received message in topic '%s': %s\n", topic, payload);
+        changePinState(0, devicePin);
+        stopTimer();
+        Serial.printf("DEVICE DISABLED PIN: '%d'", devicePin);
+    });
 
     //            // devices/{mac-address}/changeDeviceTypeId
     // snprintf(topicChangeDeviceTypeId, sizeof(topicChangeDeviceTypeId), "devices/%02X:%02X:%02X:%02X:%02X:%02X/changeDeviceTypeId",
@@ -215,6 +238,8 @@ void setup() {
         // doc["deviceIdentifier"] = deviceIdentifier;
         // doc["deviceTypeId"] = deviceTypeId;
         doc["devicePin"] = devicePin;
+        doc["isRunning"] = isRunning;
+        doc["durationLeft"] = durationLeft; 
         Serial.printf(reportTopic);
         report(reportTopic, doc);
     });
@@ -222,6 +247,8 @@ void setup() {
     Serial.println("STARTED");
 
 }
+
+
 
 void loop() {
     mqtt.loop();
@@ -232,7 +259,13 @@ void loop() {
         Serial.println("ended the loop");
 
     }
-
+    
+    if(isRunning) {
+        durationLeft = duration - (millis() - eventStartTime);
+        if (durationLeft < 0) { durationLeft = 0; }
+        Serial.println(durationLeft);
+    }
+    
     yield();
-    delay(10);
+    delay(25);
 }
