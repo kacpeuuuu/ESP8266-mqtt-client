@@ -1,0 +1,238 @@
+#include <Arduino.h>
+#include <PicoMQTT.h>
+#include <ESP8266WiFi.h>
+#include <ArduinoJson.h>
+#include "secrets.h"
+
+PicoMQTT::Client mqtt(BROKER_ADDRESS, BROKER_PORT);
+
+
+// uint32_t deviceIdentifier = 0;
+// uint32_t deviceTypeId = 1;
+uint32_t devicePin = 0;
+uint8_t mac[6];
+
+
+//TIMER
+uint32_t eventStartTime = 0;
+uint32_t duration = 0;
+bool isRunning = false;
+
+static char topicChangePinState[64];
+static char topicEnableDevice[64];
+// static char topicChangeDeviceTypeId[64];
+// static char topicChangeDeviceIdentifier[64];
+
+uint32_t changePinState(uint32_t state, uint32_t pin)
+{
+    Serial.printf("Changing state of pin: '%d' to: '%d'", pin, state);
+    if (state == 1)
+    {
+        pinMode(pin, HIGH);
+        return 1;
+    }
+    else if (state == 0)
+    {
+        pinMode(pin, LOW);
+        return 0;
+    }
+    return 100;
+}
+
+
+void startTimer(uint32_t dur)   
+{
+    isRunning = true;
+    eventStartTime = millis();
+    duration = dur;
+
+    changePinState(1, devicePin);
+    Serial.println("started timer");
+}
+
+void stopTimer()
+{
+    isRunning = false;
+    duration = 0;
+    changePinState(0, devicePin);
+    Serial.println("stopped timer");
+
+}
+
+void report(const char topic[], const JsonDocument doc)
+{
+    char mqqtPayload[64];
+    serializeJson(doc, mqqtPayload);
+    
+    mqtt.publish(topic, mqqtPayload);
+    Serial.printf("Publishing message in topic '%s': %s\n", topic, mqqtPayload);
+}
+
+uint32_t getUint32FromJson(JsonVariant v, uint32_t defaultValue = 0)
+{
+    if (v.isNull())
+    {
+        return 0;
+    }
+    if (v.is<int>())
+    {
+        return v;
+    }
+    return defaultValue;
+}
+
+
+
+// for debugging
+const char* getJsonType(JsonVariant v) {
+    if (v.is<bool>())        return "boolean";
+    if (v.is<int>())         return "integer";
+    if (v.is<float>())       return "float";
+    if (v.is<const char*>()) return "string";
+    if (v.is<JsonObject>())  return "object";
+    if (v.is<JsonArray>())   return "array";
+    return "null/unknown";
+}
+
+
+void setup() {
+
+    // WIFI SETTINGS
+    Serial.begin(115200);
+    WiFi.mode(WIFI_STA);
+    WiFi.persistent(false);
+    WiFi.config(local_IP, gateway, subnet, dns1);
+    //WiFi.setPhyMode(WIFI_PHY_MODE_11G);
+    WiFi.begin(SSID, PASSWORD, channel, bssid);
+    Serial.println("PODLACZONO DO WIFI");
+
+    while (WiFi.status() != WL_CONNECTED) {
+        delay(50);
+        Serial.print(".");
+    }
+
+
+
+    //SETUP TOPICS FOR MQTT
+    WiFi.macAddress(mac);
+                   // devices/{mac-address}/changePinState
+    snprintf(topicChangePinState, sizeof(topicChangePinState), "devices/%02X:%02X:%02X:%02X:%02X:%02X/changePinState",
+        mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+    mqtt.subscribe(topicChangePinState, [](const char * topic, const char * payload){
+        // payload -> {"devicePin": int, "pinState": int} 
+        Serial.printf("Received message in topic '%s': %s\n", topic, payload);
+    });
+
+
+                   // devices/{mac-address}/enableDevice
+    snprintf(topicEnableDevice, sizeof(topicEnableDevice), "devices/%02X:%02X:%02X:%02X:%02X:%02X/enableDevice",
+        mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+    mqtt.subscribe(topicEnableDevice, [](const char * topic, const char * payload){
+        // payload -> {"duration": uint32_t}
+        JsonDocument doc;
+        DeserializationError error = deserializeJson(doc, payload);
+        Serial.printf("Received message in topic '%s': %s\n", topic, payload);
+
+        uint32_t tempDuration = 0;
+
+        if (error) {
+            Serial.println("ERROR during deserialization");
+            Serial.println(error.c_str());
+            return;
+        } 
+        
+        tempDuration = getUint32FromJson(doc["duration"]);
+
+
+        if (tempDuration > 5000) // no shorter than 5s will be allowed
+        {
+            startTimer(tempDuration);
+        }
+
+        if (tempDuration == 0)
+        {
+            stopTimer();
+        }
+    });
+
+
+
+    //            // devices/{mac-address}/changeDeviceTypeId
+    // snprintf(topicChangeDeviceTypeId, sizeof(topicChangeDeviceTypeId), "devices/%02X:%02X:%02X:%02X:%02X:%02X/changeDeviceTypeId",
+    //     mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+
+    // mqtt.subscribe(topicChangeDeviceTypeId, [](const char * topic, const char * payload){
+    //     // payload -> {"deviceTypeId": int}
+    //     Serial.printf("Received message in topic '%s': %s\n", topic, payload);
+        
+    //     JsonDocument doc;
+    //     DeserializationError error = deserializeJson(doc, payload);
+
+    //     if (error) {
+    //         Serial.println("ERROR during deserialization");
+    //         Serial.println(error.c_str());
+    //         return;
+    //     } 
+
+    //     Serial.println("Deserialized succesfully");
+    //     if (doc["deviceTypeId"].isNull())
+    //     {
+    //         deviceTypeId = 0;
+    //         Serial.println("NULL!");
+    //     }
+    //     if (doc["deviceTypeId"].is<int>())
+    //     {
+    //         deviceTypeId = doc["deviceTypeId"];
+    //         Serial.printf("changed devicetypeID to %d", deviceTypeId);
+
+    //     }    
+    // });
+
+
+    //        // devices/{mac-address}/changeDeviceIdentifier
+    // snprintf(topicChangeDeviceIdentifier, sizeof(topicChangeDeviceIdentifier), "devices/%02X:%02X:%02X:%02X:%02X:%02X/changeDeviceIdentifier",
+    //     mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+
+    // mqtt.subscribe(topicChangeDeviceIdentifier, [](const char * topic, const char * payload) {
+    //     // payload -> {"deviceIdentifier" : int}
+    //     Serial.printf("Received message in topic '%s': %s\n", topic, payload);
+    // });
+
+
+
+    //SUBSCRIBE TO devices/report topic
+    mqtt.subscribe("devices/report", [](const char * topic, const char * payload) {
+        Serial.printf("Received message in topic '%s': %s\n", topic, payload);
+        // setting up json and the topic for reporting to the broker 
+        char reportTopic[64];
+
+        snprintf(reportTopic, sizeof(reportTopic), "devices/report/%02X:%02X:%02X:%02X:%02X:%02X", 
+             mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+
+        Serial.println(reportTopic);
+
+        JsonDocument doc;
+        // doc["deviceIdentifier"] = deviceIdentifier;
+        // doc["deviceTypeId"] = deviceTypeId;
+        doc["devicePin"] = devicePin;
+        Serial.printf(reportTopic);
+        report(reportTopic, doc);
+    });
+    mqtt.begin();
+    Serial.println("STARTED");
+
+}
+
+void loop() {
+    mqtt.loop();
+
+    if(isRunning && (millis() - eventStartTime >= duration))
+    {
+        stopTimer();
+        Serial.println("ended the loop");
+
+    }
+
+    yield();
+    delay(10);
+}
