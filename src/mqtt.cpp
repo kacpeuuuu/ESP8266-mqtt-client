@@ -9,7 +9,7 @@ PicoMQTT::Client mqtt(BROKER_ADDRESS, BROKER_PORT);
 
 // uint32_t deviceIdentifier = 0;
 // uint32_t deviceTypeId = 1;
-uint32_t devicePin = 0;
+uint32_t devicePin = 5;
 uint32_t devicePinState = 0;
 uint8_t mac[6];
 
@@ -28,15 +28,16 @@ static char topicDisableDevice[64];
 
 uint32_t changePinState(uint32_t state, uint32_t pin)
 {
-    Serial.printf("Changing state of pin: '%d' to: '%d'", pin, state);
+    pinMode(pin, OUTPUT);
+    Serial.printf("Changing state of pin: '%d' to: '%d'\n", pin, state);
     if (state == 1)
     {
-        pinMode(pin, HIGH);
+        digitalWrite(pin, HIGH);
         return 1;
     }
     else if (state == 0)
     {
-        pinMode(pin, LOW);
+        digitalWrite(pin, LOW);
         return 0;
     }
     return 100;
@@ -49,7 +50,7 @@ void startTimer(uint32_t dur)
     eventStartTime = millis();
     duration = dur;
 
-    changePinState(1, devicePin);
+    devicePinState = changePinState(1, devicePin);
     Serial.println("started timer");
 }
 
@@ -58,7 +59,7 @@ void stopTimer()
     isRunning = false;
     duration = 0;
     durationLeft = 0;
-    changePinState(0, devicePin);
+    devicePinState = changePinState(0, devicePin);
     Serial.println("stopped timer");
 }
 
@@ -175,7 +176,7 @@ void setup() {
         // payload -> {"duration": uint32_t}
 
         Serial.printf("Received message in topic '%s': %s\n", topic, payload);
-        changePinState(0, devicePin);
+        devicePinState = changePinState(0, devicePin);
         stopTimer();
         Serial.printf("DEVICE DISABLED PIN: '%d'", devicePin);
     });
@@ -240,6 +241,7 @@ void setup() {
         doc["devicePin"] = devicePin;
         doc["isRunning"] = isRunning;
         doc["durationLeft"] = durationLeft; 
+        doc["pinState"] = devicePinState;
         Serial.printf(reportTopic);
         report(reportTopic, doc);
     });
@@ -267,5 +269,7 @@ void loop() {
     }
     
     yield();
-    delay(25);
+    delay(250);
+    Serial.println(devicePin);
+    Serial.println(digitalRead(devicePin));
 }
