@@ -4,9 +4,9 @@
 .vscode/c_cpp_properties.json
 .vscode/launch.json
 .vscode/ipch
-include\secrets.h
-include\README
-include
+include/secrets.h
+include/README
+
 compile_commands.json
 lib
 test
