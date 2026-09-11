@@ -37,5 +37,12 @@ stops the timer
 # void report(const char topic[], const JsonDocument doc)
 serializes provided json to the mqttPayload char and publishes to "devices/report/{mac-address}"
 
+{
+        "devicePin": devicePin;
+        "isRunning": isRunning;
+        "durationLeft": durationLeft; 
+        "pinState": devicePinState;
+}
+
 # uint32_t getUint32FromJson(JsonVariant v, uint32_t defaultValue = 0)
 gets the value from JsonDocument
